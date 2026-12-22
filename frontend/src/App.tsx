@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import {
-  Activity, Bell, ClipboardCheck, FileText, HeartPulse, Hospital, LayoutDashboard,
-  LockKeyhole, LogOut, ShieldCheck, Stethoscope, Upload, UserRound, Users,
-  BadgeCheck, Clock3, QrCode, Search, Settings, Siren
+  Activity, Bell, BadgeCheck, ChevronDown, ClipboardCheck, FileText, Hospital,
+  LayoutDashboard, LockKeyhole, LogOut, Search, Settings, ShieldCheck, Siren,
+  Stethoscope, Upload, UserRound, Users, Clock3, QrCode
 } from 'lucide-react'
 
 type Role = 'PATIENT' | 'HOSPITAL_ADMIN' | 'DOCTOR' | 'EMERGENCY_RESPONDER' | 'PLATFORM_ADMIN'
@@ -17,8 +17,44 @@ const roleLabels: Record<Role, string> = {
   PLATFORM_ADMIN: 'Platform Admin',
 }
 
+type AccountProfile = {
+  id: string
+  email: string
+  fullName: string
+  role: Role
+  createdAt: string
+}
+
+type PatientProfile = {
+  healthLockerId: string
+  bloodGroup: string | null
+  emergencyContactName: string | null
+  emergencyContactPhone: string | null
+  emergencyProfileActive: boolean
+}
+
+async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers)
+  headers.set('Authorization', `Bearer ${localStorage.getItem('hl_token') || ''}`)
+  if (init.body) headers.set('Content-Type', 'application/json')
+  const response = await fetch(path, { ...init, headers })
+  if (!response.ok) {
+    const message = await response.text()
+    throw new Error(message || `Request failed (${response.status})`)
+  }
+  return await response.json() as T
+}
+
 function Brand() {
-  return <Link className="brand" to="/"><div className="brand-mark"><HeartPulse size={21} /></div><span>HealthLocker</span></Link>
+  return <Link className="brand" to="/" aria-label="HealthLocker home">
+    <span className="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" fill="none">
+        <path d="M16 3.5 26 7.3v7c0 6.4-3.8 10.8-10 14.2C9.8 25.1 6 20.7 6 14.3v-7L16 3.5Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+        <path d="M16 10v12M10 16h12" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+      </svg>
+    </span>
+    <span>HealthLocker</span>
+  </Link>
 }
 
 function PublicNav() {
@@ -65,9 +101,12 @@ function AuthPage({ register = false }: { register?: boolean }) {
   const navigate = useNavigate()
   const [role, setRole] = useState<Role>('PATIENT')
   const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    setError('')
+    setSubmitting(true)
     const form = new FormData(event.currentTarget)
     const endpoint = register ? '/api/v1/auth/register' : '/api/v1/auth/login'
     try {
@@ -81,14 +120,37 @@ function AuthPage({ register = false }: { register?: boolean }) {
           role,
         }),
       })
-      if (!response.ok) throw new Error(register ? 'Registration failed' : 'Invalid credentials')
-      const data = await response.json()
-      localStorage.setItem('hl_token', data.accessToken || '')
-      localStorage.setItem('hl_role', data.role || role)
+      const responseBody = await response.text()
+      if (!response.ok) {
+        let serverMessage = ''
+        try {
+          const errorBody = JSON.parse(responseBody) as { message?: string; detail?: string }
+          serverMessage = errorBody.message || errorBody.detail || ''
+        } catch {
+          serverMessage = ''
+        }
+        if (serverMessage) throw new Error(serverMessage)
+        if (response.status === 401) throw new Error('Email or password is incorrect.')
+        if (response.status === 409) throw new Error('An account already exists for this email. Sign in instead.')
+        throw new Error(`${register ? 'Registration' : 'Sign in'} failed (HTTP ${response.status}).`)
+      }
+      const data = JSON.parse(responseBody) as { accessToken?: string; role?: Role; fullName?: string; email?: string }
+      if (!data.accessToken || !data.role || !(data.role in roleLabels)) {
+        throw new Error('The server returned an invalid sign-in response. Please try again.')
+      }
+      localStorage.setItem('hl_token', data.accessToken)
+      localStorage.setItem('hl_role', data.role)
       localStorage.setItem('hl_name', data.fullName || String(form.get('name') || 'HealthLocker User'))
-      navigate(rolePath(data.role || role))
+      localStorage.setItem('hl_email', data.email || String(form.get('email') || ''))
+      navigate(rolePath(data.role))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to continue')
+      if (err instanceof TypeError && /fetch|network/i.test(err.message)) {
+        setError('Cannot reach the HealthLocker API. Start the backend and try again.')
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to continue.')
+      }
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -97,7 +159,7 @@ function AuthPage({ register = false }: { register?: boolean }) {
       <section className="auth-brand-panel">
         <Brand />
         <div className="auth-brand-copy">
-          <div className="eyebrow" style={{ color: '#a9d9ca' }}>Digital health identity</div>
+          <div className="eyebrow auth-eyebrow">Digital health identity</div>
           <h1>One identity.<br />Every medical record.</h1>
           <p>Securely manage health information and controlled access across participating healthcare providers.</p>
         </div>
@@ -111,7 +173,7 @@ function AuthPage({ register = false }: { register?: boolean }) {
           <div className="field"><label>Email address</label><input name="email" type="email" placeholder="name@organization.com" required /></div>
           <div className="field"><label>Password</label><input name="password" type="password" minLength={8} placeholder="Minimum 8 characters" required /></div>
           {register && <div className="field"><label>Account type</label><select value={role} onChange={(event) => setRole(event.target.value as Role)}><option value="PATIENT">Patient</option><option value="HOSPITAL_ADMIN">Hospital administrator</option><option value="DOCTOR">Doctor</option><option value="EMERGENCY_RESPONDER">Emergency responder</option></select></div>}
-          <button className="btn btn-primary" style={{ width: '100%' }}>{register ? 'Create account' : 'Sign in securely'}</button>
+          <button className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>{submitting ? 'Please wait…' : register ? 'Create account' : 'Sign in securely'}</button>
           <div className="auth-switch">
             {register ? 'Already have an account?' : 'New to HealthLocker?'}
             <Link to={register ? '/login' : '/register'}>{register ? 'Sign in' : 'Create an account'}</Link>
@@ -141,37 +203,247 @@ const sideItems: Record<Role, { label: string; icon: typeof LayoutDashboard }[]>
 function Portal({ role, title }: { role: Role; title: string }) {
   const navigate = useNavigate()
   const [active, setActive] = useState('Overview')
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+  const [notificationOpen, setNotificationOpen] = useState(false)
+  const [name, setName] = useState(localStorage.getItem('hl_name') || roleLabels[role])
   const items = sideItems[role]
-  const name = localStorage.getItem('hl_name') || roleLabels[role]
 
   function logout() {
-    localStorage.clear()
+    ;['hl_token', 'hl_role', 'hl_name', 'hl_email'].forEach((key) => localStorage.removeItem(key))
     navigate('/login')
+  }
+
+  function openSection(section: string) {
+    setActive(section)
+    setAccountMenuOpen(false)
+    setNotificationOpen(false)
   }
 
   return (
     <div className="portal">
       <aside className="sidebar">
-        <div className="brand"><div className="brand-mark"><HeartPulse size={20} /></div><span>HealthLocker</span></div>
+        <Brand />
         <nav className="side-nav">
           {items.map(({ label, icon: Icon }) => <button key={label} className={'side-link ' + (active === label ? 'active' : '')} onClick={() => setActive(label)}><Icon size={18} /><span>{label}</span></button>)}
         </nav>
         <button className="side-link side-footer" onClick={logout}><LogOut size={18} /><span>Sign out</span></button>
       </aside>
       <main className="portal-main">
-        <header className="topbar"><h2>{title}</h2><div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><Bell size={19} /><div className="avatar">{name[0]?.toUpperCase() || 'H'}</div></div></header>
-        <Dashboard role={role} name={name} active={active} />
+        <header className="topbar">
+          <h2>{title}</h2>
+          <div className="header-actions">
+            <div className="popover-anchor">
+              <button
+                className="icon-button"
+                type="button"
+                aria-label="Notifications"
+                aria-expanded={notificationOpen}
+                onClick={() => { setNotificationOpen(!notificationOpen); setAccountMenuOpen(false) }}
+              ><Bell size={20} /></button>
+              {notificationOpen && <div className="header-popover notification-popover">
+                <strong>Notifications</strong>
+                <p className="muted">You’re all caught up. New account alerts will appear here.</p>
+                <button className="popover-link" onClick={() => openSection('Notification Settings')}><Settings size={16} /> Notification settings</button>
+              </div>}
+            </div>
+            <div className="popover-anchor">
+              <button
+                className="account-trigger"
+                type="button"
+                aria-label="Open account menu"
+                aria-expanded={accountMenuOpen}
+                onClick={() => { setAccountMenuOpen(!accountMenuOpen); setNotificationOpen(false) }}
+              >
+                <span className="avatar">{name[0]?.toUpperCase() || 'H'}</span>
+                <ChevronDown size={16} />
+              </button>
+              {accountMenuOpen && <div className="header-popover account-popover">
+                <div className="account-popover-heading">
+                  <span className="avatar">{name[0]?.toUpperCase() || 'H'}</span>
+                  <span><strong>{name}</strong><small>{roleLabels[role]}</small></span>
+                </div>
+                <button className="popover-link" onClick={() => openSection('My Profile')}><UserRound size={16} /> My profile</button>
+                <button className="popover-link" onClick={() => openSection('Account Settings')}><Settings size={16} /> Account settings</button>
+                <button className="popover-link" onClick={() => openSection('Security')}><ShieldCheck size={16} /> Security</button>
+                <div className="popover-divider" />
+                <button className="popover-link logout-link" onClick={logout}><LogOut size={16} /> Sign out</button>
+              </div>}
+            </div>
+          </div>
+        </header>
+        <Dashboard role={role} name={name} active={active} onNameChange={setName} onLogout={logout} />
       </main>
     </div>
   )
 }
 
-function Dashboard({ role, name, active }: { role: Role; name: string; active: string }) {
+function Dashboard({ role, name, active, onNameChange, onLogout }: {
+  role: Role
+  name: string
+  active: string
+  onNameChange: (name: string) => void
+  onLogout: () => void
+}) {
+  if (active === 'My Profile') return <ProfilePage role={role} onNameChange={onNameChange} />
+  if (active === 'Account Settings' || active === 'Notification Settings') return <SettingsPage active={active} />
+  if (active === 'Security') return <SecurityPage role={role} onLogout={onLogout} />
+  if (active === 'Notifications') return <NotificationsPage />
   if (role === 'PATIENT') return <PatientDashboard name={name} active={active} />
   if (role === 'HOSPITAL_ADMIN') return <GenericDashboard name={name} role="hospital" active={active} />
   if (role === 'DOCTOR') return <GenericDashboard name={name} role="doctor" active={active} />
   if (role === 'EMERGENCY_RESPONDER') return <EmergencyDashboard />
   return <GenericDashboard name={name} role="administrator" active={active} />
+}
+
+function ProfilePage({ role, onNameChange }: { role: Role; onNameChange: (name: string) => void }) {
+  const [account, setAccount] = useState<AccountProfile | null>(null)
+  const [patient, setPatient] = useState<PatientProfile | null>(null)
+  const [fullName, setFullName] = useState(localStorage.getItem('hl_name') || '')
+  const [bloodGroup, setBloodGroup] = useState('')
+  const [contactName, setContactName] = useState('')
+  const [contactPhone, setContactPhone] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
+
+  useEffect(() => {
+    let active = true
+    async function loadProfile() {
+      try {
+        const accountData = await apiRequest<AccountProfile>('/api/v1/account/me')
+        const patientData = role === 'PATIENT'
+          ? await apiRequest<PatientProfile>('/api/v1/patients/me')
+          : null
+        if (!active) return
+        setAccount(accountData)
+        setFullName(accountData.fullName)
+        localStorage.setItem('hl_email', accountData.email)
+        if (patientData) {
+          setPatient(patientData)
+          setBloodGroup(patientData.bloodGroup || '')
+          setContactName(patientData.emergencyContactName || '')
+          setContactPhone(patientData.emergencyContactPhone || '')
+        }
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : 'Unable to load your profile.')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void loadProfile()
+    return () => { active = false }
+  }, [role])
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setSaving(true)
+    setError('')
+    setSuccess('')
+    try {
+      const updated = await apiRequest<AccountProfile>('/api/v1/account/me', {
+        method: 'PUT',
+        body: JSON.stringify({ fullName }),
+      })
+      setAccount(updated)
+      setFullName(updated.fullName)
+      localStorage.setItem('hl_name', updated.fullName)
+      onNameChange(updated.fullName)
+      if (role === 'PATIENT') {
+        const updatedPatient = await apiRequest<PatientProfile>('/api/v1/patients/me', {
+          method: 'PUT',
+          body: JSON.stringify({
+            bloodGroup: bloodGroup || null,
+            emergencyContactName: contactName || null,
+            emergencyContactPhone: contactPhone || null,
+          }),
+        })
+        setPatient(updatedPatient)
+      }
+      setSuccess('Your profile has been saved.')
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to save your profile.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <div className="content">
+    <PageHeader title="My profile" subtitle="Review and update your HealthLocker account information." />
+    {error && <div className="alert profile-alert-error" role="alert">{error}</div>}
+    {success && <div className="alert profile-alert-success" role="status">{success}</div>}
+    {loading ? <div className="card panel profile-loading">Loading your profile…</div> : <form className="profile-layout" onSubmit={saveProfile}>
+      <section className="card profile-summary">
+        <div className="profile-avatar">{(fullName[0] || 'H').toUpperCase()}</div>
+        <h2>{fullName || 'Your profile'}</h2>
+        <p>{account?.email}</p>
+        <span className="badge">{roleLabels[role]}</span>
+        {patient && <div className="profile-id"><small>HealthLocker ID</small><strong>{patient.healthLockerId}</strong></div>}
+        <div className="profile-summary-note"><ShieldCheck size={17} /> Your identity details are only available to your authorised account.</div>
+      </section>
+      <section className="card panel profile-form-panel">
+        <h3>Personal information</h3>
+        <div className="field"><label htmlFor="profile-name">Full name</label><input id="profile-name" value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={255} required /></div>
+        <div className="field"><label htmlFor="profile-email">Email address</label><input id="profile-email" type="email" value={account?.email || localStorage.getItem('hl_email') || ''} readOnly /><small className="field-help">Your sign-in email cannot be changed here.</small></div>
+        {patient && <>
+          <h3 className="profile-section-title">Health and emergency details</h3>
+          <div className="field"><label htmlFor="profile-blood-group">Blood group</label><select id="profile-blood-group" value={bloodGroup} onChange={(event) => setBloodGroup(event.target.value)}><option value="">Not provided</option>{['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((group) => <option value={group} key={group}>{group}</option>)}</select></div>
+          <div className="field"><label htmlFor="profile-contact-name">Emergency contact name</label><input id="profile-contact-name" value={contactName} onChange={(event) => setContactName(event.target.value)} maxLength={255} /></div>
+          <div className="field"><label htmlFor="profile-contact-phone">Emergency contact phone</label><input id="profile-contact-phone" type="tel" value={contactPhone} onChange={(event) => setContactPhone(event.target.value)} maxLength={30} /></div>
+          <p className="field-help">Emergency details are kept in your profile and are not exposed by your public QR credential.</p>
+        </>}
+        <div className="profile-form-actions"><button className="btn btn-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button></div>
+      </section>
+    </form>}
+  </div>
+}
+
+function SettingsPage({ active }: { active: string }) {
+  const [emailAlerts, setEmailAlerts] = useState(() => localStorage.getItem('hl_email_alerts') !== 'false')
+  const [accessAlerts, setAccessAlerts] = useState(() => localStorage.getItem('hl_access_alerts') !== 'false')
+  const isNotifications = active === 'Notification Settings'
+  function updatePreference(key: string, value: boolean, update: (value: boolean) => void) {
+    update(value)
+    localStorage.setItem(key, String(value))
+  }
+
+  return <div className="content">
+    <PageHeader title={isNotifications ? 'Notification settings' : 'Account settings'} subtitle={isNotifications ? 'Choose which account alerts this browser should remember.' : 'Manage your preferences and account information.'} />
+    <section className="card panel settings-panel">
+      <h3>{isNotifications ? 'Account alerts' : 'Notification preferences'}</h3>
+      <p className="muted">These preferences are saved in this browser. Email delivery is not enabled yet.</p>
+      <label className="preference-row"><span><strong>Security alerts</strong><small>Sign-in and account security notices</small></span><input type="checkbox" checked={emailAlerts} onChange={(event) => updatePreference('hl_email_alerts', event.target.checked, setEmailAlerts)} /></label>
+      <label className="preference-row"><span><strong>Health information access</strong><small>Consent and medical record access updates</small></span><input type="checkbox" checked={accessAlerts} onChange={(event) => updatePreference('hl_access_alerts', event.target.checked, setAccessAlerts)} /></label>
+    </section>
+    {!isNotifications && <section className="card panel settings-panel">
+      <h3>Account information</h3>
+      <p className="muted">Update your name and personal details from My Profile. Your email address is currently read-only.</p>
+    </section>}
+  </div>
+}
+
+function SecurityPage({ role, onLogout }: { role: Role; onLogout: () => void }) {
+  return <div className="content">
+    <PageHeader title="Security" subtitle="Review your current account session." />
+    <section className="card panel settings-panel">
+      <div className="security-status"><span className="security-indicator" /><div><strong>Signed in</strong><p className="muted">You are signed in as {localStorage.getItem('hl_email') || 'your HealthLocker account'}.</p></div></div>
+      <div className="security-detail"><span>Account type</span><strong>{roleLabels[role]}</strong></div>
+      <div className="security-detail"><span>Authentication</span><strong>Password and signed access token</strong></div>
+      <p className="field-help">For security, sign out when using a shared device. Multi-factor authentication is not yet configured.</p>
+      <button className="btn btn-secondary" onClick={onLogout}><LogOut size={16} /> Sign out of this device</button>
+    </section>
+  </div>
+}
+
+function NotificationsPage() {
+  return <div className="content">
+    <PageHeader title="Notifications" subtitle="Account and health information access updates." />
+    <section className="card panel empty-notifications">
+      <div className="notification-empty-icon"><Bell size={22} /></div>
+      <h3>You’re all caught up</h3>
+      <p className="muted">New notifications will appear here when notification services are connected.</p>
+    </section>
+  </div>
 }
 
 function PageHeader({ title, subtitle }: { title: string; subtitle: string }) {
@@ -195,7 +467,7 @@ function PatientDashboard({ name, active }: { name: string; active: string }) {
         <div className="card panel"><h3>{isRecords ? 'All medical records' : 'Recent medical records'}</h3>
           {['Complete blood count', 'Chest X-ray', 'Prescription - Dr. Mehta', 'Discharge summary'].map((record, index) => <div className="record-row" key={record}><div className="file-icon"><FileText size={19} /></div><div><strong>{record}</strong><div className="muted" style={{ fontSize: 12 }}>CityCare Hospital · {index + 2} Dec 2026</div></div><span className={'badge ' + (index === 2 ? 'pending' : '')}>{index === 2 ? 'Pending' : 'Verified'}</span></div>)}
         </div>
-        <div className="card panel"><h3>Health profile</h3><div className="mini-grid" style={{ marginTop: 0 }}><div className="mini-card" style={{ background: '#edf5f2', color: '#172d35', border: 0 }}><small>Blood group</small><strong>O+</strong></div><div className="mini-card" style={{ background: '#edf5f2', color: '#172d35', border: 0 }}><small>Allergies</small><strong>Penicillin</strong></div></div><button className="btn btn-secondary" style={{ width: '100%', marginTop: 16 }}><QrCode size={17} /> Show emergency QR</button></div>
+        <div className="card panel"><h3>Health profile</h3><div className="mini-grid" style={{ marginTop: 0 }}><div className="mini-card profile-mini-card"><small>Blood group</small><strong>O+</strong></div><div className="mini-card profile-mini-card"><small>Allergies</small><strong>Penicillin</strong></div></div><button className="btn btn-secondary" style={{ width: '100%', marginTop: 16 }}><QrCode size={17} /> Show emergency QR</button></div>
       </div>
     </>}
   </div>
