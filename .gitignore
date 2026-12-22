@@ -2,6 +2,9 @@ node_modules/
 dist/
 target/
 tools/
+backend/data/
+*.mv.db
+*.trace.db
 *.log
 .env
 .env.*
