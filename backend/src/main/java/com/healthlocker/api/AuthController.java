@@ -33,7 +33,7 @@ public class AuthController {
     public record RegisterRequest(@Email @NotBlank String email, @Size(min=8) String password,
                                   @NotBlank String fullName, Role role) {}
     public record LoginRequest(@Email @NotBlank String email, @Size(min=8) String password) {}
-    public record AuthResponse(String accessToken, String role, String fullName) {}
+    public record AuthResponse(String accessToken, String role, String fullName, String email) {}
 
     @PostMapping("/register")
     public AuthResponse register(@RequestBody @Valid RegisterRequest request) {
@@ -52,7 +52,7 @@ public class AuthController {
             patient.setHealthLockerId("HL-"+java.util.UUID.randomUUID().toString().substring(0,12).toUpperCase());
             patients.save(patient);
         }
-        return new AuthResponse(jwtService.generate(user),user.getRole().name(),user.getFullName());
+        return new AuthResponse(jwtService.generate(user),user.getRole().name(),user.getFullName(),user.getEmail());
     }
 
     @PostMapping("/login")
@@ -61,6 +61,6 @@ public class AuthController {
                 .filter(candidate -> passwordEncoder.matches(request.password(),candidate.getPasswordHash()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid email or password"));
         if (user.isSuspended()) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Account suspended");
-        return new AuthResponse(jwtService.generate(user),user.getRole().name(),user.getFullName());
+        return new AuthResponse(jwtService.generate(user),user.getRole().name(),user.getFullName(),user.getEmail());
     }
 }

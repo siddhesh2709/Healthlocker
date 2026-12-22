@@ -4,6 +4,8 @@ import com.healthlocker.patient.PatientProfile;
 import com.healthlocker.patient.PatientRepository;
 import com.healthlocker.records.MedicalRecordRepository;
 import com.healthlocker.user.UserRepository;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
@@ -21,12 +23,29 @@ public class PatientController {
         this.patients=patients; this.records=records; this.users=users;
     }
 
+    public record PatientProfileResponse(String healthLockerId, String fullName, String email,
+                                         String bloodGroup, String emergencyContactName,
+                                         String emergencyContactPhone, boolean emergencyProfileActive) {}
+    public record UpdatePatientProfileRequest(@Size(max=10) String bloodGroup,
+                                             @Size(max=255) String emergencyContactName,
+                                             @Size(max=30) String emergencyContactPhone) {}
+
     @GetMapping("/me")
-    public Map<String,Object> me(Authentication authentication) {
+    public PatientProfileResponse me(Authentication authentication) {
         var user=users.findByEmailIgnoreCase(authentication.getName()).orElseThrow();
         var patient=patients.findByUserId(user.getId()).orElseThrow();
-        return Map.of("id",patient.getId(),"healthLockerId",patient.getHealthLockerId(),
-                "fullName",user.getFullName(),"identityVerified",true,"emergencyProfileActive",patient.isEmergencyProfileActive());
+        return toResponse(patient);
+    }
+
+    @PutMapping("/me")
+    public PatientProfileResponse update(@RequestBody @Valid UpdatePatientProfileRequest request,
+                                         Authentication authentication) {
+        var user=users.findByEmailIgnoreCase(authentication.getName()).orElseThrow();
+        var patient=patients.findByUserId(user.getId()).orElseThrow();
+        patient.setBloodGroup(clean(request.bloodGroup()));
+        patient.setEmergencyContactName(clean(request.emergencyContactName()));
+        patient.setEmergencyContactPhone(clean(request.emergencyContactPhone()));
+        return toResponse(patients.save(patient));
     }
 
     @GetMapping("/me/dashboard")
@@ -47,5 +66,16 @@ public class PatientController {
         var patient=patients.findById(id).orElseThrow();
         return Map.of("healthLockerId",patient.getHealthLockerId(),"identityVerified",true,
                 "emergencyProfileActive",patient.isEmergencyProfileActive());
+    }
+
+    private PatientProfileResponse toResponse(PatientProfile patient) {
+        var user=patient.getUser();
+        return new PatientProfileResponse(patient.getHealthLockerId(),user.getFullName(),user.getEmail(),
+                patient.getBloodGroup(),patient.getEmergencyContactName(),patient.getEmergencyContactPhone(),
+                patient.isEmergencyProfileActive());
+    }
+
+    private String clean(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 }
