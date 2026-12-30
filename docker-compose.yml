@@ -4,9 +4,7 @@ services:
     environment:
       POSTGRES_DB: healthlocker
       POSTGRES_USER: healthlocker
-      POSTGRES_PASSWORD: healthlocker
-    ports:
-      - "5432:5432"
+      POSTGRES_PASSWORD: ${HEALTHLOCKER_DB_PASSWORD:?Set HEALTHLOCKER_DB_PASSWORD in .env}
     volumes:
       - healthlocker_postgres:/var/lib/postgresql/data
     healthcheck:
@@ -21,12 +19,15 @@ services:
       SPRING_PROFILES_ACTIVE: postgres
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/healthlocker
       SPRING_DATASOURCE_USERNAME: healthlocker
-      SPRING_DATASOURCE_PASSWORD: healthlocker
+      SPRING_DATASOURCE_PASSWORD: ${HEALTHLOCKER_DB_PASSWORD:?Set HEALTHLOCKER_DB_PASSWORD in .env}
+      HEALTHLOCKER_JWT_SECRET: ${HEALTHLOCKER_JWT_SECRET:?Set HEALTHLOCKER_JWT_SECRET in .env}
     depends_on:
       postgres:
         condition: service_healthy
+    volumes:
+      - healthlocker_medical_records:/app/data/medical-records
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
 
   frontend:
     build: ./frontend
@@ -36,4 +37,5 @@ services:
       - "5173:80"
 
 volumes:
+  healthlocker_medical_records:
   healthlocker_postgres:

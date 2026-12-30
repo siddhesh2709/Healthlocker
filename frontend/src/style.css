@@ -161,6 +161,39 @@ a { color: inherit; text-decoration: none; }
 .notification-empty-icon { width: 48px; height: 48px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); border-radius: 50%; margin: 0 auto 14px; }
 .empty-notifications h3 { margin: 0 0 7px; }
 .empty-notifications p { margin: 0; font-size: 13px; }
+.medical-locker-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 16px; }
+.medical-locker-toolbar h3 { margin-bottom: 5px; }
+.medical-locker-toolbar p { margin: 0; font-size: 13px; }
+.medical-upload-form { margin-bottom: 16px; }
+.medical-dropzone { min-height: 170px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 18px; border: 1px dashed #9ab7b4; border-radius: 12px; background: #f8fbfa; color: var(--brand-dark); text-align: center; }
+.medical-dropzone.dragging { border-color: var(--brand); background: var(--brand-soft); }
+.medical-dropzone .muted { font-size: 12px; }
+.medical-file-input { display: none; }
+.medical-upload-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; margin-top: 18px; }
+.medical-records-panel { min-width: 0; }
+.medical-record-filters { display: grid; grid-template-columns: 2fr repeat(4, minmax(120px, 1fr)); gap: 12px; align-items: end; }
+.medical-record-filters .field { min-width: 0; }
+.medical-record-table-wrap { overflow-x: auto; }
+.medical-record-table { min-width: 900px; }
+.medical-record-table td small { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; }
+.medical-record-actions { display: flex; gap: 6px; white-space: nowrap; }
+.medical-record-actions .btn { padding: 8px 10px; font-size: 12px; }
+.medical-record-actions .btn:disabled { opacity: .5; cursor: not-allowed; }
+.medical-records-empty { display: flex; flex-direction: column; align-items: center; padding: 35px 12px 20px; color: var(--brand); text-align: center; }
+.medical-records-empty h3 { margin: 12px 0 5px; color: var(--text); }
+.medical-records-empty p { margin: 0; font-size: 13px; }
+.medical-preview-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 22px; background: rgba(15, 32, 36, .62); }
+.medical-preview-dialog { width: min(940px, 100%); max-height: calc(100vh - 44px); overflow-y: auto; padding: 22px; }
+.medical-preview-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.medical-preview-header h2 { margin: 0 0 5px; font-size: 20px; overflow-wrap: anywhere; }
+.medical-preview-header p { margin: 0; font-size: 13px; }
+.medical-preview-image, .medical-preview-frame { display: block; width: 100%; max-height: 62vh; min-height: 360px; object-fit: contain; border: 1px solid #e4ebe8; border-radius: 8px; background: #f8fbfa; }
+.medical-preview-frame { height: 62vh; }
+.medical-document-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; padding: 16px 0; margin: 0; }
+.medical-document-details div { min-width: 0; }
+.medical-document-details dt { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.medical-document-details dd { margin: 0; overflow-wrap: anywhere; font-size: 13px; }
+.medical-preview-dialog > .btn { margin-bottom: 2px; }
 
 h1, h2, h3 { color: var(--text); letter-spacing: -.35px; }
 .auth-brand-copy h1, .health-card h3 { color: white; }
@@ -191,4 +224,14 @@ h1, h2, h3 { color: var(--text); letter-spacing: -.35px; }
   .profile-id, .profile-summary-note { grid-column: 1 / -1; }
   .profile-summary-note { margin-top: 12px; }
   .header-popover { right: -3px; }
+  .medical-record-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 600px) {
+  .content { padding: 22px 16px 32px; }
+  .medical-locker-toolbar { align-items: flex-start; flex-direction: column; }
+  .medical-upload-fields, .medical-document-details { grid-template-columns: 1fr; }
+  .medical-preview-backdrop { padding: 10px; }
+  .medical-preview-dialog { max-height: calc(100vh - 20px); padding: 16px; }
+  .medical-preview-frame, .medical-preview-image { min-height: 240px; }
 }

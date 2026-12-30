@@ -39,23 +39,31 @@ Open http://localhost:5173. The Vite development server proxies `/api` calls to 
 
 Create an account from the registration screen, then use those credentials to sign in. Accounts are stored in that computer's local database; cloning the repository on another computer does not copy account data. Register a separate local account there, or configure a shared PostgreSQL server if accounts need to be shared between computers.
 
-## Access the development app from another device on your network
+## Shared setup for teammates on the same network
 
-Run both services on the host computer using the commands above. On the other device, open `http://<host-computer-LAN-IP>:5173` (find the host IP with `ipconfig`). Allow inbound port 5173 through the host firewall if prompted. The frontend proxies API requests to the backend on the host.
+Run one shared instance on a host computer; teammates should connect to that instance rather than starting separate copies. This makes registration, login, and account data use the same PostgreSQL database.
 
-This is for trusted local development only; do not expose the development server to the public internet.
+On the host computer, with Docker Desktop running, create a local `.env` from the example and replace both values with unique random secrets. Keep `.env` private and do not commit it:
 
-## Run with Docker Compose
+```powershell
+Copy-Item .env.example .env
+```
 
-With Docker Desktop running:
+Then start the shared app:
 
 ```powershell
 docker compose up --build
 ```
 
-Open http://localhost:5173. The application uses PostgreSQL in this mode. Stop containers with `Ctrl+C`, or run `docker compose down` in another terminal. The named database volume is retained when containers stop.
+On the host, open http://localhost:5173. Find the host's LAN IPv4 address with `ipconfig`, then have teammates on the same trusted Wi-Fi/LAN open `http://<host-computer-LAN-IP>:5173`. Allow inbound TCP port 5173 through the host firewall if prompted. Each teammate should register their own account on this shared site, then use that account to log in from their device.
 
-The Compose credentials are for local development only. Do not use them in a public deployment.
+The PostgreSQL data is kept in a named Docker volume across restarts. Stop the app with `Ctrl+C` or `docker compose down`; do not add `-v` if you want to keep the data. PostgreSQL and the backend are bound to localhost; only the frontend is exposed to the LAN. Use this setup only on a trusted local network and do not expose it to the public internet.
+
+If teammates run the app from their own clones instead, each clone has its own database and accounts; those accounts are not shared.
+
+## Run locally for individual development
+
+For one-computer development without Docker, start the H2 backend and Vite frontend using the commands above. This uses `backend/data/` on that computer and does not share accounts with other installations.
 
 ## Health and tests
 

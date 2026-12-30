@@ -1,13 +1,50 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import {
-  Activity, Bell, BadgeCheck, ChevronDown, ClipboardCheck, FileText, Hospital,
+  Activity, Bell, BadgeCheck, ChevronDown, ClipboardCheck, Download, FileText, Hospital,
   LayoutDashboard, LockKeyhole, LogOut, Search, Settings, ShieldCheck, Siren,
   Stethoscope, Upload, UserRound, Users, Clock3, QrCode
 } from 'lucide-react'
 
 type Role = 'PATIENT' | 'HOSPITAL_ADMIN' | 'DOCTOR' | 'EMERGENCY_RESPONDER' | 'PLATFORM_ADMIN'
+type RecordCategory =
+  | 'PRESCRIPTION'
+  | 'LABORATORY'
+  | 'RADIOLOGY'
+  | 'HOSPITAL'
+  | 'DISCHARGE'
+  | 'VACCINATION'
+  | 'CONSULTATION'
+  | 'OTHER'
+
+type MedicalRecord = {
+  id: string
+  title: string
+  category: RecordCategory
+  organizationName: string | null
+  doctorName: string | null
+  documentDate: string
+  uploadedAt: string
+  fileName: string | null
+  contentType: string | null
+  fileSize: number | null
+  description: string | null
+  uploadedBy: string
+  source: 'PATIENT_UPLOAD' | 'PROVIDER_SUBMISSION'
+  verificationState: 'PATIENT_UPLOADED' | 'PENDING_VERIFICATION' | 'VERIFIED_BY_PROVIDER' | 'REJECTED' | 'SUPERSEDED'
+}
+
+const recordCategories: { value: RecordCategory; label: string }[] = [
+  { value: 'PRESCRIPTION', label: 'Prescription' },
+  { value: 'LABORATORY', label: 'Laboratory report' },
+  { value: 'RADIOLOGY', label: 'Radiology & scans' },
+  { value: 'HOSPITAL', label: 'Hospital record' },
+  { value: 'DISCHARGE', label: 'Discharge summary' },
+  { value: 'VACCINATION', label: 'Vaccination' },
+  { value: 'CONSULTATION', label: 'Consultation' },
+  { value: 'OTHER', label: 'Other document' },
+]
 
 const roleLabels: Record<Role, string> = {
   PATIENT: 'Patient',
@@ -36,7 +73,7 @@ type PatientProfile = {
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set('Authorization', `Bearer ${localStorage.getItem('hl_token') || ''}`)
-  if (init.body) headers.set('Content-Type', 'application/json')
+  if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, { ...init, headers })
   if (!response.ok) {
     const message = await response.text()
@@ -99,7 +136,6 @@ function SimplePublicPage({ title, body }: { title: string; body: string }) {
 
 function AuthPage({ register = false }: { register?: boolean }) {
   const navigate = useNavigate()
-  const [role, setRole] = useState<Role>('PATIENT')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -117,7 +153,6 @@ function AuthPage({ register = false }: { register?: boolean }) {
           email: String(form.get('email')),
           password: String(form.get('password')),
           fullName: String(form.get('name') || ''),
-          role,
         }),
       })
       const responseBody = await response.text()
@@ -172,7 +207,7 @@ function AuthPage({ register = false }: { register?: boolean }) {
           {register && <div className="field"><label>Full name</label><input name="name" placeholder="Enter your full name" required /></div>}
           <div className="field"><label>Email address</label><input name="email" type="email" placeholder="name@organization.com" required /></div>
           <div className="field"><label>Password</label><input name="password" type="password" minLength={8} placeholder="Minimum 8 characters" required /></div>
-          {register && <div className="field"><label>Account type</label><select value={role} onChange={(event) => setRole(event.target.value as Role)}><option value="PATIENT">Patient</option><option value="HOSPITAL_ADMIN">Hospital administrator</option><option value="DOCTOR">Doctor</option><option value="EMERGENCY_RESPONDER">Emergency responder</option></select></div>}
+          {register && <p className="field-help">Patient accounts can be created here. Provider access requires verification.</p>}
           <button className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>{submitting ? 'Please wait…' : register ? 'Create account' : 'Sign in securely'}</button>
           <div className="auth-switch">
             {register ? 'Already have an account?' : 'New to HealthLocker?'}
@@ -454,23 +489,344 @@ function PatientDashboard({ name, active }: { name: string; active: string }) {
   const isRecords = active === 'Medical Records'
   const isConsent = active === 'Sharing & Consent'
   const isEmergency = active === 'Emergency Profile'
+  if (isRecords) return <MedicalLocker />
+  if (isConsent) return <div className="content"><PageHeader title="Sharing & consent" subtitle="Manage who can access your medical information." /><ConsentTable /></div>
+  if (isEmergency) return <div className="content"><PageHeader title="Emergency profile" subtitle="Your health identity and emergency information." /><EmergencyProfile /></div>
+  return <PatientOverview name={name} />
+}
+
+function PatientOverview({ name }: { name: string }) {
+  const [records, setRecords] = useState<MedicalRecord[]>([])
+  const [healthLockerId, setHealthLockerId] = useState('')
+  const [emergencyProfileActive, setEmergencyProfileActive] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    async function loadDashboard() {
+      try {
+        const [recordData, profileData] = await Promise.all([
+          apiRequest<MedicalRecord[]>('/api/v1/records?sort=newest'),
+          apiRequest<PatientProfile>('/api/v1/patients/me'),
+        ])
+        if (!active) return
+        setRecords(recordData)
+        setHealthLockerId(profileData.healthLockerId)
+        setEmergencyProfileActive(profileData.emergencyProfileActive)
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : 'Unable to load your dashboard.')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void loadDashboard()
+    return () => { active = false }
+  }, [])
+
   return <div className="content">
-    <PageHeader title={isRecords ? 'Medical records' : isConsent ? 'Sharing & consent' : isEmergency ? 'Emergency profile' : `Good morning, ${name}`} subtitle={isRecords ? 'Your verified and personal medical documents' : isConsent ? 'Manage who can access your medical information' : 'Your health identity and secure medical information'} />
-    {isEmergency ? <EmergencyProfile /> : isConsent ? <ConsentTable /> : <>
-      <div className="stats">
-        <Stat label="Medical records" value="12" icon={FileText} />
-        <Stat label="Pending requests" value="2" icon={LockKeyhole} />
-        <Stat label="Active consents" value="3" icon={ShieldCheck} />
-        <Stat label="Health ID" value="Verified" icon={BadgeCheck} />
-      </div>
-      <div className="grid-2">
-        <div className="card panel"><h3>{isRecords ? 'All medical records' : 'Recent medical records'}</h3>
-          {['Complete blood count', 'Chest X-ray', 'Prescription - Dr. Mehta', 'Discharge summary'].map((record, index) => <div className="record-row" key={record}><div className="file-icon"><FileText size={19} /></div><div><strong>{record}</strong><div className="muted" style={{ fontSize: 12 }}>CityCare Hospital · {index + 2} Dec 2026</div></div><span className={'badge ' + (index === 2 ? 'pending' : '')}>{index === 2 ? 'Pending' : 'Verified'}</span></div>)}
-        </div>
-        <div className="card panel"><h3>Health profile</h3><div className="mini-grid" style={{ marginTop: 0 }}><div className="mini-card profile-mini-card"><small>Blood group</small><strong>O+</strong></div><div className="mini-card profile-mini-card"><small>Allergies</small><strong>Penicillin</strong></div></div><button className="btn btn-secondary" style={{ width: '100%', marginTop: 16 }}><QrCode size={17} /> Show emergency QR</button></div>
-      </div>
-    </>}
+    <PageHeader title={`Good morning, ${name}`} subtitle="Your HealthLocker profile and medical documents." />
+    {error && <div className="alert profile-alert-error" role="alert">{error}</div>}
+    <div className="stats">
+      <Stat label="Documents stored" value={loading ? '…' : String(records.length)} icon={FileText} />
+      <Stat label="HealthLocker ID" value={healthLockerId || '—'} icon={BadgeCheck} />
+      <Stat label="Emergency profile" value={loading ? '…' : emergencyProfileActive ? 'Enabled' : 'Not set'} icon={Siren} />
+    </div>
+    <section className="card panel">
+      <h3>Recent medical documents</h3>
+      {loading ? <p className="muted">Loading your documents…</p> : records.length === 0
+        ? <p className="muted">You haven’t uploaded any medical documents yet. Your records will appear here after upload.</p>
+        : records.slice(0, 5).map((record) => <div className="record-row" key={record.id}>
+          <div className="file-icon"><FileText size={19} /></div>
+          <div><strong>{record.title}</strong><div className="muted" style={{ fontSize: 12 }}>{categoryLabel(record.category)} · {formatDate(record.documentDate)}</div></div>
+          <span className="badge">{verificationLabel(record.verificationState)}</span>
+        </div>)}
+    </section>
   </div>
+}
+
+function MedicalLocker() {
+  const [records, setRecords] = useState<MedicalRecord[]>([])
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
+  const [sort, setSort] = useState<'newest' | 'oldest'>('newest')
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [listError, setListError] = useState('')
+  const [uploadOpen, setUploadOpen] = useState(false)
+  const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [title, setTitle] = useState('')
+  const [uploadCategory, setUploadCategory] = useState<RecordCategory>('OTHER')
+  const [organizationName, setOrganizationName] = useState('')
+  const [doctorName, setDoctorName] = useState('')
+  const [documentDate, setDocumentDate] = useState('')
+  const [description, setDescription] = useState('')
+  const [uploading, setUploading] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [dragging, setDragging] = useState(false)
+  const [selectedRecord, setSelectedRecord] = useState<MedicalRecord | null>(null)
+  const [previewUrl, setPreviewUrl] = useState('')
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewError, setPreviewError] = useState('')
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    let active = true
+    async function loadRecords() {
+      setLoading(true)
+      setListError('')
+      const params = new URLSearchParams({ sort })
+      if (query.trim()) params.set('q', query.trim())
+      if (category) params.set('category', category)
+      if (fromDate) params.set('from', fromDate)
+      if (toDate) params.set('to', toDate)
+      try {
+        const result = await apiRequest<MedicalRecord[]>(`/api/v1/records?${params.toString()}`)
+        if (active) setRecords(result)
+      } catch (loadError) {
+        if (active) setListError(loadError instanceof Error ? loadError.message : 'Unable to load your medical records.')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void loadRecords()
+    return () => { active = false }
+  }, [query, category, fromDate, toDate, sort, refreshKey])
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl)
+    }
+  }, [previewUrl])
+
+  function chooseFile(file: File | undefined) {
+    if (!file) return
+    const allowed = /\.(pdf|jpe?g|png)$/i.test(file.name)
+    if (!allowed) {
+      setFormError('Choose a PDF, JPG, JPEG, or PNG file.')
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setFormError('The selected file exceeds the 10 MB limit.')
+      return
+    }
+    setFormError('')
+    setUploadFile(file)
+    if (!title) setTitle(file.name.replace(/\.[^.]+$/, ''))
+  }
+
+  async function submitUpload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!uploadFile) {
+      setFormError('Select a medical document to upload.')
+      return
+    }
+    setUploading(true)
+    setFormError('')
+    setNotice('')
+    const data = new FormData()
+    data.append('file', uploadFile)
+    data.append('title', title.trim())
+    data.append('category', uploadCategory)
+    if (organizationName.trim()) data.append('organizationName', organizationName.trim())
+    if (doctorName.trim()) data.append('doctorName', doctorName.trim())
+    if (documentDate) data.append('documentDate', documentDate)
+    if (description.trim()) data.append('description', description.trim())
+    try {
+      await apiRequest<MedicalRecord>('/api/v1/records', { method: 'POST', body: data })
+      setNotice('Medical document uploaded. It is labelled Patient Uploaded and is not medically verified.')
+      setUploadOpen(false)
+      setUploadFile(null)
+      setTitle('')
+      setOrganizationName('')
+      setDoctorName('')
+      setDocumentDate('')
+      setDescription('')
+      if (fileInput.current) fileInput.current.value = ''
+      setRefreshKey((value) => value + 1)
+    } catch (uploadError) {
+      setFormError(uploadError instanceof Error ? uploadError.message : 'The document could not be uploaded.')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  async function loadFile(record: MedicalRecord, download: boolean) {
+    const token = localStorage.getItem('hl_token')
+    const response = await fetch(`/api/v1/records/${record.id}/content?download=${download}`, {
+      headers: { Authorization: `Bearer ${token || ''}` },
+    })
+    if (!response.ok) {
+      const message = await response.text()
+      throw new Error(message || `Unable to retrieve document (HTTP ${response.status}).`)
+    }
+    return response.blob()
+  }
+
+  async function preview(record: MedicalRecord) {
+    if (!record.fileName) return
+    setSelectedRecord(record)
+    setPreviewUrl('')
+    setPreviewError('')
+    setPreviewLoading(true)
+    try {
+      setPreviewUrl(URL.createObjectURL(await loadFile(record, false)))
+    } catch (previewLoadError) {
+      setPreviewError(previewLoadError instanceof Error ? previewLoadError.message : 'Unable to preview this document.')
+    } finally {
+      setPreviewLoading(false)
+    }
+  }
+
+  async function download(record: MedicalRecord) {
+    if (!record.fileName) return
+    try {
+      const url = URL.createObjectURL(await loadFile(record, true))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = record.fileName
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (downloadError) {
+      setListError(downloadError instanceof Error ? downloadError.message : 'Unable to download this document.')
+    }
+  }
+
+  async function remove(record: MedicalRecord) {
+    if (!window.confirm(`Permanently delete "${record.title}" and its stored file?`)) return
+    try {
+      const response = await fetch(`/api/v1/records/${record.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${localStorage.getItem('hl_token') || ''}` },
+      })
+      if (!response.ok) {
+        setListError(await response.text() || `Unable to delete document (HTTP ${response.status}).`)
+        return
+      }
+      setNotice('Medical document deleted.')
+      setRefreshKey((value) => value + 1)
+    } catch (deleteError) {
+      setListError(deleteError instanceof Error ? deleteError.message : 'Unable to delete this document.')
+    }
+  }
+
+  function closePreview() {
+    setSelectedRecord(null)
+    setPreviewUrl('')
+    setPreviewError('')
+  }
+
+  return <div className="content">
+    <PageHeader title="Medical locker" subtitle="Your private medical documents, stored in one place." />
+    <section className="card panel medical-locker-toolbar">
+      <div>
+        <h3>Your medical documents</h3>
+        <p className="muted">Patient uploads are not treated as provider-verified records.</p>
+      </div>
+      <button className="btn btn-primary" type="button" onClick={() => { setUploadOpen(!uploadOpen); setFormError('') }}>
+        <Upload size={17} /> {uploadOpen ? 'Close upload form' : 'Upload medical records'}
+      </button>
+    </section>
+    {notice && <div className="alert profile-alert-success" role="status">{notice}</div>}
+    {uploadOpen && <form className="card panel medical-upload-form" onSubmit={submitUpload}>
+      <h3>Upload a medical document</h3>
+      <div
+        className={'medical-dropzone ' + (dragging ? 'dragging' : '')}
+        onDragOver={(event) => { event.preventDefault(); setDragging(true) }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files[0]) }}
+      >
+        <Upload size={22} />
+        <strong>{uploadFile ? uploadFile.name : 'Drop a document here'}</strong>
+        <span className="muted">{uploadFile ? formatFileSize(uploadFile.size) : 'PDF, JPG, JPEG, or PNG · up to 10 MB'}</span>
+        <button className="btn btn-secondary" type="button" onClick={() => fileInput.current?.click()}>Choose file</button>
+        <input ref={fileInput} className="medical-file-input" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={(event) => chooseFile(event.target.files?.[0])} />
+      </div>
+      <div className="medical-upload-fields">
+        <div className="field"><label htmlFor="record-title">Document title</label><input id="record-title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={255} required /></div>
+        <div className="field"><label htmlFor="record-category">Category</label><select id="record-category" value={uploadCategory} onChange={(event) => setUploadCategory(event.target.value as RecordCategory)}>{recordCategories.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}</select></div>
+        <div className="field"><label htmlFor="record-organization">Hospital or clinic</label><input id="record-organization" value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} maxLength={255} /></div>
+        <div className="field"><label htmlFor="record-doctor">Doctor name</label><input id="record-doctor" value={doctorName} onChange={(event) => setDoctorName(event.target.value)} maxLength={255} /></div>
+        <div className="field"><label htmlFor="record-date">Document date</label><input id="record-date" type="date" value={documentDate} onChange={(event) => setDocumentDate(event.target.value)} /></div>
+      </div>
+      <div className="field"><label htmlFor="record-description">Description (optional)</label><textarea id="record-description" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} rows={3} /></div>
+      {formError && <div className="alert profile-alert-error" role="alert">{formError}</div>}
+      <div className="profile-form-actions"><button className="btn btn-primary" type="submit" disabled={uploading}>{uploading ? 'Uploading…' : 'Save medical document'}</button></div>
+    </form>}
+    <section className="card panel medical-records-panel">
+      <div className="medical-record-filters">
+        <div className="field"><label htmlFor="record-search">Search documents</label><input id="record-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Title, hospital, doctor…" /></div>
+        <div className="field"><label htmlFor="record-filter-category">Category</label><select id="record-filter-category" value={category} onChange={(event) => setCategory(event.target.value)}><option value="">All categories</option>{recordCategories.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}</select></div>
+        <div className="field"><label htmlFor="record-from-date">From</label><input id="record-from-date" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /></div>
+        <div className="field"><label htmlFor="record-to-date">To</label><input id="record-to-date" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /></div>
+        <div className="field"><label htmlFor="record-sort">Sort</label><select id="record-sort" value={sort} onChange={(event) => setSort(event.target.value as 'newest' | 'oldest')}><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></div>
+      </div>
+      {listError && <div className="alert profile-alert-error" role="alert">{listError}</div>}
+      {loading ? <p className="muted">Loading your records…</p> : records.length === 0
+        ? <div className="medical-records-empty"><FileText size={24} /><h3>No matching medical records</h3><p className="muted">Upload a document or adjust your search filters.</p></div>
+        : <div className="medical-record-table-wrap"><table className="table medical-record-table">
+          <thead><tr><th>Document</th><th>Category</th><th>Document date</th><th>Uploaded by</th><th>Verification</th><th>Actions</th></tr></thead>
+          <tbody>{records.map((record) => <tr key={record.id}>
+            <td><strong>{record.title}</strong><small>{record.fileName || 'Metadata-only record'}{record.fileSize ? ` · ${formatFileSize(record.fileSize)}` : ''}</small></td>
+            <td>{categoryLabel(record.category)}</td>
+            <td>{formatDate(record.documentDate)}</td>
+            <td>{record.uploadedBy}<small>{record.source === 'PATIENT_UPLOAD' ? 'Patient uploaded' : 'Provider submitted'}</small></td>
+            <td><span className="badge">{verificationLabel(record.verificationState)}</span></td>
+            <td><div className="medical-record-actions">
+              <button type="button" className="btn btn-secondary" disabled={!record.fileName} onClick={() => void preview(record)}>Preview</button>
+              <button type="button" className="btn btn-secondary" disabled={!record.fileName} onClick={() => void download(record)}>Download</button>
+              <button type="button" className="btn btn-danger" onClick={() => void remove(record)}>Delete</button>
+            </div></td>
+          </tr>)}</tbody>
+        </table></div>}
+    </section>
+    {selectedRecord && <div className="medical-preview-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closePreview() }}>
+      <section className="card medical-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="medical-preview-title">
+        <header className="medical-preview-header"><div><h2 id="medical-preview-title">{selectedRecord.title}</h2><p className="muted">{categoryLabel(selectedRecord.category)} · {formatDate(selectedRecord.documentDate)}</p></div><button className="btn btn-secondary" type="button" onClick={closePreview}>Close</button></header>
+        {previewError && <div className="alert profile-alert-error" role="alert">{previewError}</div>}
+        {previewLoading ? <p className="muted">Loading document preview…</p> : previewUrl && selectedRecord.contentType?.startsWith('image/')
+          ? <img className="medical-preview-image" src={previewUrl} alt={`Preview of ${selectedRecord.title}`} />
+          : previewUrl ? <iframe className="medical-preview-frame" title={`Preview of ${selectedRecord.title}`} src={previewUrl} sandbox="" /> : null}
+        <dl className="medical-document-details">
+          <div><dt>Uploaded by</dt><dd>{selectedRecord.uploadedBy}</dd></div>
+          <div><dt>Source</dt><dd>{selectedRecord.source === 'PATIENT_UPLOAD' ? 'Patient uploaded' : 'Provider submitted'}</dd></div>
+          <div><dt>Verification</dt><dd>{verificationLabel(selectedRecord.verificationState)}</dd></div>
+          {selectedRecord.organizationName && <div><dt>Hospital/clinic</dt><dd>{selectedRecord.organizationName}</dd></div>}
+          {selectedRecord.doctorName && <div><dt>Doctor</dt><dd>{selectedRecord.doctorName}</dd></div>}
+          {selectedRecord.description && <div><dt>Description</dt><dd>{selectedRecord.description}</dd></div>}
+        </dl>
+        <button className="btn btn-primary" type="button" onClick={() => void download(selectedRecord)}><Download size={16} /> Download document</button>
+      </section>
+    </div>}
+  </div>
+}
+
+function categoryLabel(category: RecordCategory) {
+  return recordCategories.find((item) => item.value === category)?.label || 'Other document'
+}
+
+function verificationLabel(state: MedicalRecord['verificationState']) {
+  return {
+    PATIENT_UPLOADED: 'Patient uploaded',
+    PENDING_VERIFICATION: 'Verification pending',
+    VERIFIED_BY_PROVIDER: 'Provider verified',
+    REJECTED: 'Verification rejected',
+    SUPERSEDED: 'Superseded',
+  }[state]
+}
+
+function formatDate(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? 'Date unavailable' : date.toLocaleDateString()
+}
+
+function formatFileSize(size: number) {
+  return size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`
 }
 
 function Stat({ label, value, icon: Icon }: { label: string; value: string; icon: typeof FileText }) {

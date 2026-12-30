@@ -12,6 +12,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -30,12 +31,13 @@ public class AuthController {
         this.jwtService=jwtService;
     }
 
-    public record RegisterRequest(@Email @NotBlank String email, @Size(min=8) String password,
-                                  @NotBlank String fullName, Role role) {}
+    public record RegisterRequest(@Email @NotBlank String email, @NotBlank @Size(min=8) String password,
+                                  @NotBlank String fullName) {}
     public record LoginRequest(@Email @NotBlank String email, @Size(min=8) String password) {}
     public record AuthResponse(String accessToken, String role, String fullName, String email) {}
 
     @PostMapping("/register")
+    @Transactional
     public AuthResponse register(@RequestBody @Valid RegisterRequest request) {
         if (users.findByEmailIgnoreCase(request.email()).isPresent()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,"An account already exists for this email");
@@ -44,7 +46,7 @@ public class AuthController {
         user.setEmail(request.email().trim().toLowerCase());
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         user.setFullName(request.fullName());
-        user.setRole(request.role() == null ? Role.PATIENT : request.role());
+        user.setRole(Role.PATIENT);
         users.save(user);
         if (user.getRole()==Role.PATIENT) {
             PatientProfile patient=new PatientProfile();

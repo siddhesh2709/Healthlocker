@@ -22,6 +22,13 @@ public class MedicalRecord {
     private String organizationName;
     private String doctorName;
     private String storageKey;
+    @Column(length = 255)
+    private String fileName;
+    @Column(length = 100)
+    private String contentType;
+    private Long fileSize;
+    @Column(length = 2000)
+    private String description;
     @Enumerated(EnumType.STRING)
     private VerificationState verificationState = VerificationState.PATIENT_UPLOADED;
     private Instant recordDate = Instant.now();
@@ -42,6 +49,14 @@ public class MedicalRecord {
     public void setDoctorName(String doctorName) { this.doctorName = doctorName; }
     public String getStorageKey() { return storageKey; }
     public void setStorageKey(String storageKey) { this.storageKey = storageKey; }
+    public String getFileName() { return fileName; }
+    public void setFileName(String fileName) { this.fileName = fileName; }
+    public String getContentType() { return contentType; }
+    public void setContentType(String contentType) { this.contentType = contentType; }
+    public Long getFileSize() { return fileSize; }
+    public void setFileSize(Long fileSize) { this.fileSize = fileSize; }
+    public String getDescription() { return description; }
+    public void setDescription(String description) { this.description = description; }
     public VerificationState getVerificationState() { return verificationState; }
     public void setVerificationState(VerificationState verificationState) { this.verificationState = verificationState; }
     public Instant getRecordDate() { return recordDate; }
